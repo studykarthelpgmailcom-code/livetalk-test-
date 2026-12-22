@@ -1,0 +1,2741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiveTalk P2P v2 — Group Meeting, Free/Busy & One-Sided Calling</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: #111827;
+      --panel-2: #192236;
+      --panel-3: #1f2a42;
+      --border: #273452;
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --green: #22c55e;
+      --green-dark: #16a34a;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      line-height: 1.4;
+    }
+
+    #protocolWarning {
+      display: none;
+      background: #7c2d12;
+      color: #ffedd5;
+      padding: 9px 14px;
+      font-size: 13px;
+      text-align: center;
+      border-bottom: 1px solid #ea580c;
+    }
+
+    /* Header */
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 700;
+      font-size: 17px;
+    }
+
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--amber);
+      box-shadow: 0 0 8px var(--amber);
+      flex-shrink: 0;
+    }
+    .status-dot.online { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .status-dot.error { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+    .badge-mini {
+      font-size: 11px;
+      font-weight: 600;
+      color: #bfdbfe;
+      background: rgba(59, 130, 246, 0.18);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill-info {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pill-info strong {
+      color: #93c5fd;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+    }
+
+    /* Buttons */
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-weight: 600;
+      font-size: 12.5px;
+      padding: 7px 11px;
+      color: var(--text);
+      background: var(--panel-2);
+      transition: background 0.15s, transform 0.08s, opacity 0.15s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) { background: var(--panel-3); }
+    button:active:not(:disabled) { transform: scale(0.97); }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+
+    .btn-primary { background: var(--primary); border-color: var(--primary); }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-green { background: var(--green-dark); border-color: var(--green-dark); }
+    .btn-green:hover:not(:disabled) { background: #15803d; }
+    .btn-red { background: var(--red); border-color: var(--red); }
+    .btn-red:hover:not(:disabled) { background: #dc2626; }
+    .btn-amber { background: #b45309; border-color: #d97706; }
+    .btn-amber:hover:not(:disabled) { background: #92400e; }
+    .btn-sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
+    .ctrl-off {
+      background: rgba(239, 68, 68, 0.16) !important;
+      border-color: rgba(239, 68, 68, 0.55) !important;
+      color: #fca5a5 !important;
+    }
+    .ctrl-on {
+      background: rgba(34, 197, 94, 0.18) !important;
+      border-color: rgba(34, 197, 94, 0.6) !important;
+      color: #86efac !important;
+    }
+
+    /* Main 3-column layout */
+    main {
+      max-width: 1440px;
+      width: 100%;
+      margin: 12px auto;
+      padding: 0 12px;
+      display: grid;
+      grid-template-columns: 280px 1.4fr 330px;
+      gap: 12px;
+      flex: 1;
+      min-height: 540px;
+    }
+
+    @media (max-width: 1120px) {
+      main { grid-template-columns: 260px 1fr; }
+      .chat-card { grid-column: 1 / -1; min-height: 320px; }
+    }
+    @media (max-width: 760px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .card-header {
+      padding: 10px 13px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 600;
+      background: rgba(25, 34, 54, 0.45);
+    }
+
+    /* Online Users Panel */
+    .self-card {
+      margin: 10px;
+      padding: 10px;
+      border-radius: 11px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .self-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .user-name {
+      font-weight: 600;
+      font-size: 13.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .user-id-sub {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .state-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .state-badge.free {
+      background: rgba(34, 197, 94, 0.16);
+      color: #86efac;
+      border: 1px solid rgba(34, 197, 94, 0.42);
+    }
+    .state-badge.busy {
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.42);
+    }
+    .state-badge.ringing {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.42);
+    }
+
+    .user-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 410px;
+    }
+
+    .user-item {
+      background: #0d1422;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .user-item.busy-item {
+      opacity: 0.72;
+      border-color: rgba(239, 68, 68, 0.25);
+    }
+    .user-item-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .user-item-top input[type="checkbox"] {
+      accent-color: var(--primary);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+    .user-item-actions {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .online-footer {
+      border-top: 1px solid var(--border);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: rgba(25, 34, 54, 0.35);
+    }
+
+    .empty-list {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12.5px;
+      padding: 20px 10px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+    }
+
+    /* Call Stage Grid */
+    .stage-wrap {
+      flex: 1;
+      background: #050811;
+      position: relative;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 360px;
+    }
+
+    .stage-placeholder {
+      text-align: center;
+      color: var(--muted);
+      padding: 24px 16px;
+      max-width: 440px;
+      margin: 0 auto;
+    }
+    .stage-placeholder .big-icon {
+      font-size: 38px;
+      margin-bottom: 10px;
+    }
+    .stage-placeholder h3 {
+      color: var(--text);
+      font-size: 16px;
+      margin-bottom: 6px;
+    }
+    .stage-placeholder p {
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    .tip-pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+    }
+    .tip-pill {
+      font-size: 11px;
+      color: #cbd5e1;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 4px 8px;
+      border-radius: 999px;
+    }
+
+    .video-grid {
+      display: none;
+      gap: 9px;
+      width: 100%;
+      flex: 1;
+      align-content: center;
+    }
+    .video-grid.active { display: grid; }
+    .video-grid.count-1 { grid-template-columns: 1fr; }
+    .video-grid.count-2 { grid-template-columns: repeat(2, 1fr); }
+    .video-grid.count-3, .video-grid.count-4 { grid-template-columns: repeat(2, 1fr); }
+    .video-grid.count-5, .video-grid.count-6 { grid-template-columns: repeat(3, 1fr); }
+
+    @media (max-width: 600px) {
+      .video-grid.count-2,
+      .video-grid.count-3,
+      .video-grid.count-4,
+      .video-grid.count-5,
+      .video-grid.count-6 {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .tile {
+      position: relative;
+      background: #0f1626;
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      aspect-ratio: 4 / 3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .tile.speaking {
+      border-color: var(--green);
+      box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.35);
+    }
+
+    .tile video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+    }
+    .tile video.mirror { transform: scaleX(-1); }
+
+    .tile-avatar-layer {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+      z-index: 2;
+    }
+    .tile-avatar-layer.hidden { display: none; }
+
+    .avatar-circle {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      background: #273452;
+      border: 2px solid #475569;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 20px;
+      color: #e2e8f0;
+    }
+    .tile.speaking .avatar-circle {
+      border-color: var(--green);
+      animation: ringPulse 1.3s infinite;
+    }
+    @keyframes ringPulse {
+      0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); }
+      70% { box-shadow: 0 0 0 12px rgba(34, 197, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+    }
+
+    .tile-mode-note {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .tile-label {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      z-index: 4;
+      pointer-events: none;
+    }
+    .tile-name-pill {
+      background: rgba(9, 13, 22, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 3px 8px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 72%;
+    }
+    .tile-media-icons {
+      background: rgba(9, 13, 22, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 3px 7px;
+      border-radius: 7px;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .tile-top-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      z-index: 4;
+      background: rgba(9, 13, 22, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 10.5px;
+      color: #cbd5e1;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .call-controls {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: var(--panel);
+    }
+
+    .ringing-banner {
+      display: none;
+      background: rgba(245, 158, 11, 0.14);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      text-align: center;
+    }
+    .ringing-banner.show { display: block; }
+
+    /* Chat Panel */
+    .chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: #0c1220;
+      min-height: 250px;
+      max-height: 440px;
+    }
+
+    .msg {
+      max-width: 86%;
+      padding: 8px 11px;
+      border-radius: 11px;
+      font-size: 13.5px;
+      word-wrap: break-word;
+    }
+    .msg.me {
+      align-self: flex-end;
+      background: var(--primary);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.peer {
+      align-self: flex-start;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .msg.system {
+      align-self: center;
+      max-width: 96%;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      text-align: center;
+      padding: 2px 6px;
+    }
+    .msg-sender {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #93c5fd;
+      margin-bottom: 2px;
+    }
+    .msg-time {
+      display: block;
+      font-size: 9.5px;
+      opacity: 0.72;
+      margin-top: 3px;
+      text-align: right;
+    }
+
+    .chat-input-bar {
+      padding: 9px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 7px;
+      background: var(--panel);
+    }
+
+    input[type="text"], input[type="url"], textarea {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+      width: 100%;
+    }
+    input[type="text"]:focus, input[type="url"]:focus, textarea:focus {
+      border-color: var(--primary);
+    }
+
+    /* Tech Log */
+    .tech-wrap {
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto 18px;
+      padding: 0 12px;
+    }
+    details.tech-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 9px 13px;
+    }
+    details.tech-panel summary {
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      user-select: none;
+    }
+    #techLog {
+      margin-top: 8px;
+      background: #060911;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: #93c5fd;
+      max-height: 150px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 60;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      width: 100%;
+      max-width: 400px;
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.65);
+    }
+    .modal h3 { font-size: 17px; margin-bottom: 6px; }
+    .modal p { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+    .modal-stack { display: flex; flex-direction: column; gap: 8px; }
+    .modal-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #cbd5e1;
+      margin: 10px 0 4px;
+    }
+
+    .mode-choice {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 8px;
+      cursor: pointer;
+    }
+    .mode-choice.active {
+      border-color: var(--primary);
+      background: rgba(59, 130, 246, 0.14);
+    }
+    .mode-choice strong { display: block; font-size: 13px; margin-bottom: 2px; }
+    .mode-choice span { font-size: 11.5px; color: var(--muted); }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1e293b;
+      color: #fff;
+      border: 1px solid #475569;
+      padding: 9px 15px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      z-index: 80;
+      max-width: 92vw;
+      text-align: center;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+
+  <div id="protocolWarning">
+    ⚠️ <strong>Note:</strong> Ye file seedhe <code>file://</code> se khuli hai. Camera aur Mic ke liye ise <strong>HTTPS</strong> (Netlify Drop ya GitHub Pages) par upload karein.
+  </div>
+
+  <header>
+    <div class="brand">
+      <span id="serverDot" class="status-dot"></span>
+      <span>LiveTalk P2P</span>
+      <span class="badge-mini">v2 · Group + One-Sided</span>
+    </div>
+
+    <div class="header-actions">
+      <div class="pill-info">
+        <span>Lobby:</span>
+        <strong id="lobbyCodeLabel">demo-room</strong>
+        <button id="editProfileBtn" class="btn-sm">Edit Name / Lobby</button>
+      </div>
+      <div class="pill-info">
+        <span id="modeBadge">PeerJS Hub</span>
+        <button id="settingsBtn" class="btn-sm">⚙️ Mode</button>
+      </div>
+      <button id="copyLinkBtn" class="btn-primary btn-sm" disabled>🔗 Copy Invite Link</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. Live Online Users Panel (Free vs Busy) -->
+    <section class="card">
+      <div class="card-header">
+        <span>Online People (<span id="onlineCount">1</span>)</span>
+        <span id="hubRoleBadge" style="font-size:11px;color:var(--muted);font-weight:500;">Connecting...</span>
+      </div>
+
+      <div class="self-card">
+        <div class="self-row">
+          <span class="user-name" id="myNameLabel">You</span>
+          <span class="state-badge free" id="myStateBadge">● Free Online</span>
+        </div>
+        <span class="user-id-sub" id="myIdLabel">ID: ...</span>
+      </div>
+
+      <div id="userList" class="user-list">
+        <div class="empty-list">
+          Lobby mein abhi koi aur nahi hai.<br/>
+          <strong>Copy Invite Link</strong> dabakar apne dosto ya dusre phone par kholein!
+        </div>
+      </div>
+
+      <div class="online-footer">
+        <button id="startGroupBtn" class="btn-green" disabled>
+          🎥 Start Group Call (0 Selected)
+        </button>
+        <button id="callAllFreeBtn" class="btn-primary" disabled>
+          📢 Invite All Free (Max 6)
+        </button>
+        <span style="font-size:11px;color:var(--muted);text-align:center;">
+          Busy users ko bahar se koi call nahi kar sakta.
+        </span>
+      </div>
+    </section>
+
+    <!-- 2. Audio / Video Call Stage (Adaptive Full-Mesh Grid) -->
+    <section class="card">
+      <div class="card-header">
+        <span id="stageHeaderText">Audio / Video Stage</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="callTimer" style="font-size:12px;color:#86efac;font-family:monospace;display:none;">00:00</span>
+          <span id="roomCountBadge" style="font-size:11.5px;color:var(--muted);font-weight:500;">Idle · Max 6 P2P</span>
+        </div>
+      </div>
+
+      <div id="ringingBanner" class="ringing-banner"></div>
+
+      <div class="stage-wrap">
+        <div id="stagePlaceholder" class="stage-placeholder">
+          <div class="big-icon">🎙️</div>
+          <h3>One-Sided &amp; Group P2P Calling</h3>
+          <p>
+            Mic ya Camera hona zaroori nahi hai! Aap <strong>Listen / Watch Only</strong> mode mein bhi call ya meeting join karke dusron ko sun-dekh sakte hain aur chat kar sakte hain.
+          </p>
+          <div class="tip-pills">
+            <span class="tip-pill">🟢 Free Online = Call kar sakte hain</span>
+            <span class="tip-pill">🔴 Busy = Bahar se call blocked</span>
+            <span class="tip-pill">👥 4–6 Log smooth P2P mesh</span>
+          </div>
+        </div>
+
+        <div id="videoGrid" class="video-grid"></div>
+      </div>
+
+      <div class="call-controls">
+        <button id="micToggleBtn" class="ctrl-off">🔇 Mic Off</button>
+        <button id="camToggleBtn" class="ctrl-off">🚫 Cam Off</button>
+        <button id="flipCamBtn" disabled>🔄 Flip Cam</button>
+        <button id="leaveCallBtn" class="btn-red" disabled>✖ Leave Call</button>
+      </div>
+    </section>
+
+    <!-- 3. Real-Time Chat Panel (Isolated: Direct Chat or Active Meeting Chat) -->
+    <section class="card chat-card">
+      <div class="card-header">
+        <span id="chatHeaderTitle">Text Chat</span>
+        <span id="chatScopeBadge" style="font-size:11px;color:var(--muted);font-weight:500;">No chat selected</span>
+      </div>
+
+      <div id="chatMessages" class="chat-messages">
+        <div class="msg system">
+          Kisi <strong>Free Online</strong> user par <strong>Chat</strong> dabayein, ya call/meeting join karein (meeting chat sirf call ke andar walon ko dikhta hai).
+        </div>
+      </div>
+
+      <div class="chat-input-bar">
+        <input id="chatInput" type="text" placeholder="Select a Free user or join a call..." disabled />
+        <button id="sendMsgBtn" class="btn-primary" disabled>Send</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Live Technical Log -->
+  <section class="tech-wrap">
+    <details class="tech-panel" open>
+      <summary>🛠️ Live WebRTC Technical Log (Transceivers, Mesh &amp; Free/Busy Signals)</summary>
+      <div id="techLog"></div>
+    </details>
+  </section>
+
+  <!-- Hidden container for remote audio elements (guarantees audio even when video is off) -->
+  <div id="audioBin" style="display:none;"></div>
+
+  <!-- MODAL 1: Start Call Mode Picker (One-Sided Control) -->
+  <div id="startCallModal" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="startCallTitle">Start Call</h3>
+      <p id="startCallDesc">Apna mode chunein — bina mic/cam ke bhi shuru kar sakte hain:</p>
+      <div class="modal-stack">
+        <button id="startListenOnlyBtn" class="btn-primary">👁️ Listen / Watch Only (Mic &amp; Cam Off)</button>
+        <button id="startWithMicBtn" class="btn-green">🎤 Start with Mic On (Cam Off)</button>
+        <button id="startWithCamBtn" class="btn-green">🎥 Start with Mic + Cam On</button>
+      </div>
+      <div class="modal-row">
+        <button id="cancelStartCallBtn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Incoming Call / Meeting Invite (One-Sided Accept) -->
+  <div id="incomingModal" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="incomingTitle">📲 Incoming Call</h3>
+      <p id="incomingDesc">From: ...</p>
+      <div class="modal-stack">
+        <button id="acceptListenOnlyBtn" class="btn-primary">👁️ Join Listen / Watch Only (No Mic Needed)</button>
+        <button id="acceptWithMicBtn" class="btn-green">🎤 Join with Mic On</button>
+        <button id="acceptWithCamBtn" class="btn-green">🎥 Join with Mic + Cam On</button>
+        <button id="declineCallBtn" class="btn-red">✖ Decline</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: Edit Display Name & Lobby Code -->
+  <div id="profileModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Edit Name &amp; Lobby</h3>
+      <p>Same Lobby Code wale sabhi log ek-dusre ko Free/Busy online dekhenge.</p>
+      <label class="field-label" for="nameInput">Your Display Name</label>
+      <input id="nameInput" type="text" maxlength="24" placeholder="e.g. Rahul" />
+      <label class="field-label" for="lobbyInput">Lobby Code (a-z, 0-9, -)</label>
+      <input id="lobbyInput" type="text" maxlength="30" placeholder="e.g. dosto-room" />
+      <div class="modal-row">
+        <button id="closeProfileBtn">Cancel</button>
+        <button id="saveProfileBtn" class="btn-primary">Save &amp; Reconnect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: Presence Mode Settings (PeerJS Hub vs Optional Firebase RTDB) -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>⚙️ Presence &amp; Signaling Mode</h3>
+      <p>Default mode bina kisi account ke turant chalta hai. Strict 4G/5G par zyada reliability ke liye free Firebase URL joda ja sakta hai.</p>
+
+      <div id="optModeHub" class="mode-choice active">
+        <strong>1. Free PeerJS Lobby Hub (Default)</strong>
+        <span>Zero account · Zero setup · Pehla user auto-host banta hai.</span>
+      </div>
+
+      <div id="optModeFirebase" class="mode-choice">
+        <strong>2. Firebase Realtime Database (Optional)</strong>
+        <span>Free Spark Plan · Server-backed Free/Busy list (4G/5G par best).</span>
+      </div>
+
+      <div id="firebaseUrlWrap" style="display:none;">
+        <label class="field-label" for="firebaseUrlInput">Firebase Realtime DB URL</label>
+        <input id="firebaseUrlInput" type="url" placeholder="https://your-project-default-rtdb.firebaseio.com" />
+        <p style="font-size:11px;margin:6px 0 0;color:var(--muted);">
+          Note: Firebase Rules mein test mode (<code>.read/.write: true</code>) ya valid rule hona chahiye.
+        </p>
+      </div>
+
+      <div class="modal-row">
+        <button id="closeSettingsBtn">Cancel</button>
+        <button id="saveSettingsBtn" class="btn-primary">Apply &amp; Reload</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    // =====================================================
+    // LiveTalk P2P v2 — Full-Mesh Group Calling, Free/Busy
+    // Lobby Presence & TRUE One-Sided WebRTC Transceivers
+    // =====================================================
+    const MAX_CALL_MEMBERS = 6;
+    const HUB_PREFIX = 'lt2-hub-';
+    const HEARTBEAT_MS = 10000;
+    const STALE_MS = 32000;
+    const RING_TIMEOUT_MS = 30000;
+
+    const ICE_CONFIG = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun3.l.google.com:19302' },
+        { urls: 'stun:stun4.l.google.com:19302' }
+      ]
+    };
+
+    // DOM refs
+    const $ = (id) => document.getElementById(id);
+    const serverDot = $('serverDot');
+    const lobbyCodeLabel = $('lobbyCodeLabel');
+    const modeBadge = $('modeBadge');
+    const copyLinkBtn = $('copyLinkBtn');
+    const onlineCount = $('onlineCount');
+    const hubRoleBadge = $('hubRoleBadge');
+    const myNameLabel = $('myNameLabel');
+    const myStateBadge = $('myStateBadge');
+    const myIdLabel = $('myIdLabel');
+    const userList = $('userList');
+    const startGroupBtn = $('startGroupBtn');
+    const callAllFreeBtn = $('callAllFreeBtn');
+
+    const stageHeaderText = $('stageHeaderText');
+    const callTimer = $('callTimer');
+    const roomCountBadge = $('roomCountBadge');
+    const ringingBanner = $('ringingBanner');
+    const stagePlaceholder = $('stagePlaceholder');
+    const videoGrid = $('videoGrid');
+    const micToggleBtn = $('micToggleBtn');
+    const camToggleBtn = $('camToggleBtn');
+    const flipCamBtn = $('flipCamBtn');
+    const leaveCallBtn = $('leaveCallBtn');
+
+    const chatHeaderTitle = $('chatHeaderTitle');
+    const chatScopeBadge = $('chatScopeBadge');
+    const chatMessages = $('chatMessages');
+    const chatInput = $('chatInput');
+    const sendMsgBtn = $('sendMsgBtn');
+    const techLog = $('techLog');
+    const audioBin = $('audioBin');
+    const toastEl = $('toast');
+
+    // Modals
+    const startCallModal = $('startCallModal');
+    const incomingModal = $('incomingModal');
+    const profileModal = $('profileModal');
+    const settingsModal = $('settingsModal');
+
+    if (window.location.protocol === 'file:') {
+      $('protocolWarning').style.display = 'block';
+    }
+
+    // Persistent Identity & Lobby Settings
+    const urlParams = new URLSearchParams(window.location.search);
+    function sanitizeLobby(raw) {
+      const s = (raw || 'demo-room').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+      return s.slice(0, 28) || 'demo-room';
+    }
+
+    let myId = 'u-' + Math.random().toString(36).slice(2, 8);
+    let myName = localStorage.getItem('lt_name') || ('User-' + Math.floor(100 + Math.random() * 900));
+    let lobbyCode = sanitizeLobby(urlParams.get('lobby') || localStorage.getItem('lt_lobby') || 'demo-room');
+    let presenceMode = localStorage.getItem('lt_mode') || 'hub'; // 'hub' | 'firebase'
+    let firebaseUrl = (localStorage.getItem('lt_fb_url') || '').replace(/\/+$/, '');
+
+    if (urlParams.get('lobby')) {
+      localStorage.setItem('lt_lobby', lobbyCode);
+    }
+
+    // Signaling & Presence State
+    let peer = null;            // My personal PeerJS ID (for PeerJS hub relay)
+    let hubPeer = null;         // Only used when I am elected Lobby Host
+    let isHubHost = false;
+    let hubClientConn = null;   // My DataChannel to the Lobby Host
+    const hubClientMap = new Map(); // Only on Host: peerId -> DataChannel
+    const hostRoster = new Map();   // Only on Host: peerId -> userRecord
+    let electTimer = null;
+    let hubReady = false;
+    let fbEvents = null;        // EventSource for Firebase SSE mode
+    let fbUsersEvents = null;
+    let heartbeatTimer = null;
+
+    // Live Online Roster (peerId -> { id, name, status: 'free'|'busy', groupId, lastSeen })
+    const roster = new Map();
+    const selectedForGroup = new Set();
+
+    // Active Call / Mesh State
+    let inCall = false;
+    let activeGroupId = null;
+    const callMembers = new Set();    // Users currently INSIDE my call (including me)
+    const pendingInvites = new Set(); // Users currently ringing from me
+    const memberMedia = new Map();    // peerId -> { name, mic: bool, cam: bool }
+    const peerConns = new Map();      // peerId -> RTCPeerConnection
+    const transceivers = new Map();   // peerId -> { audio: RTCRtpTransceiver, video: RTCRtpTransceiver }
+    const remoteStreams = new Map();  // peerId -> MediaStream
+    const pendingIce = new Map();     // peerId -> RTCIceCandidateInit[]
+    const audioAnalysers = new Map(); // peerId -> cleanup fn
+
+    // Local Media State (Independent One-Sided Tracks)
+    let localAudioTrack = null;
+    let localVideoTrack = null;
+    let facingMode = 'user';
+    let localAudioAnalyserCleanup = null;
+
+    // Pending UI Actions
+    let pendingCallTargets = [];
+    let pendingIncomingInvite = null;
+    let ringTimeoutHandle = null;
+    let timerInterval = null;
+    let callSeconds = 0;
+    let ringInterval = null;
+
+    // Chat State
+    let directChatPeerId = null;
+
+    // =====================================================
+    // Utility Helpers
+    // =====================================================
+    function logTech(msg) {
+      const t = new Date().toLocaleTimeString([], { hour12: false });
+      techLog.textContent += `[${t}] ${msg}\n`;
+      techLog.scrollTop = techLog.scrollHeight;
+    }
+
+    function showToast(msg, duration = 2900) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove('show'), duration);
+    }
+
+    function initials(name) {
+      const parts = (name || '?').trim().split(/\s+/);
+      return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || '?';
+    }
+
+    function myStatus() {
+      return inCall ? 'busy' : 'free';
+    }
+
+    function getPeerName(pid) {
+      if (pid === myId) return myName;
+      return memberMedia.get(pid)?.name || roster.get(pid)?.name || pid;
+    }
+
+    function updateHeaderUI() {
+      lobbyCodeLabel.textContent = lobbyCode;
+      myNameLabel.textContent = myName;
+      myIdLabel.textContent = `ID: ${myId}`;
+      modeBadge.textContent = (presenceMode === 'firebase' && firebaseUrl) ? 'Firebase RTDB' : 'PeerJS Hub';
+
+      myStateBadge.className = 'state-badge ' + (inCall ? 'busy' : 'free');
+      myStateBadge.textContent = inCall ? '● Busy (In Call)' : '● Free Online';
+    }
+
+    function startTimer() {
+      stopTimer();
+      callSeconds = 0;
+      callTimer.style.display = 'inline';
+      callTimer.textContent = '00:00';
+      timerInterval = setInterval(() => {
+        callSeconds++;
+        const m = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+        const s = String(callSeconds % 60).padStart(2, '0');
+        callTimer.textContent = `${m}:${s}`;
+      }, 1000);
+    }
+
+    function stopTimer() {
+      if (timerInterval) clearInterval(timerInterval);
+      timerInterval = null;
+      callTimer.style.display = 'none';
+    }
+
+    function startRingtone() {
+      stopRingtone();
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const beep = () => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(540, ctx.currentTime);
+          gain.gain.setValueAtTime(0.07, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.35);
+        };
+        beep();
+        ringInterval = setInterval(beep, 1600);
+        startRingtone._ctx = ctx;
+      } catch (e) {}
+    }
+
+    function stopRingtone() {
+      if (ringInterval) clearInterval(ringInterval);
+      ringInterval = null;
+      if (startRingtone._ctx) {
+        startRingtone._ctx.close().catch(() => {});
+        startRingtone._ctx = null;
+      }
+    }
+
+    // =====================================================
+    // Presence & Signaling Abstraction (PeerJS Hub OR Firebase REST/SSE)
+    // =====================================================
+    function initNetworking() {
+      updateHeaderUI();
+      if (presenceMode === 'firebase' && firebaseUrl) {
+        initFirebasePresence();
+      } else {
+        initPeerHubMode();
+      }
+    }
+
+    function getSelfRecord() {
+      return {
+        id: myId,
+        name: myName,
+        status: myStatus(),
+        groupId: activeGroupId || '',
+        lastSeen: Date.now()
+      };
+    }
+
+    function sendSignal(toId, payload) {
+      if (!toId || toId === myId) return;
+      const packet = { ...payload, from: myId, fromName: myName, ts: Date.now() };
+      if (presenceMode === 'firebase' && firebaseUrl) {
+        const url = `${firebaseUrl}/lobbies/${encodeURIComponent(lobbyCode)}/signals/${encodeURIComponent(toId)}.json`;
+        fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(packet)
+        }).catch(err => logTech(`FB signal err: ${err.message}`));
+      } else {
+        if (isHubHost) {
+          const targetConn = hubClientMap.get(toId);
+          if (targetConn && targetConn.open) {
+            targetConn.send({ type: 'signal', to: toId, payload: packet });
+          } else {
+            logTech(`Signal drop: ${toId} not connected to Hub.`);
+          }
+        } else if (hubClientConn && hubClientConn.open) {
+          hubClientConn.send({ type: 'signal', to: toId, payload: packet });
+        } else {
+          logTech(`Signal queued/dropped: Hub not ready.`);
+        }
+      }
+    }
+
+    function publishMyPresence() {
+      const rec = getSelfRecord();
+      roster.set(myId, rec);
+      if (presenceMode === 'firebase' && firebaseUrl) {
+        const url = `${firebaseUrl}/lobbies/${encodeURIComponent(lobbyCode)}/users/${encodeURIComponent(myId)}.json`;
+        fetch(url, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(rec)
+        }).catch(() => {});
+      } else if (hubReady) {
+        if (isHubHost) {
+          hostRoster.set(myId, rec);
+          hostBroadcastRoster();
+        } else if (hubClientConn && hubClientConn.open) {
+          hubClientConn.send({ type: 'presence', user: rec });
+        }
+      }
+      renderOnlineList();
+    }
+
+    // ---------- MODE 1: Pure PeerJS Free Lobby Hub (Zero Setup) ----------
+    function initPeerHubMode() {
+      if (typeof Peer === 'undefined') {
+        serverDot.className = 'status-dot error';
+        hubRoleBadge.textContent = 'PeerJS failed';
+        logTech('ERROR: PeerJS library failed to load.');
+        return;
+      }
+
+      logTech(`Initializing PeerJS personal ID: ${myId} (Lobby: ${lobbyCode})`);
+      peer = new Peer(myId, { debug: 1, config: ICE_CONFIG });
+
+      peer.on('open', () => {
+        logTech(`Personal PeerJS ready (${myId}). Joining/hosting lobby hub...`);
+        copyLinkBtn.disabled = false;
+        tryBecomeOrJoinHub();
+      });
+
+      peer.on('disconnected', () => {
+        serverDot.className = 'status-dot';
+        logTech('PeerJS signaling dropped. Reconnecting...');
+        peer.reconnect();
+      });
+
+      peer.on('error', (err) => {
+        if (err.type === 'unavailable-id') {
+          myId = 'u-' + Math.random().toString(36).slice(2, 8);
+          peer.destroy();
+          initPeerHubMode();
+          return;
+        }
+        logTech(`Peer error (${err.type}): ${err.message}`);
+      });
+
+      heartbeatTimer = setInterval(() => {
+        if (!hubReady) return;
+        if (isHubHost) {
+          const now = Date.now();
+          let changed = false;
+          hostRoster.set(myId, getSelfRecord());
+          for (const [pid, rec] of hostRoster.entries()) {
+            if (pid !== myId && now - (rec.lastSeen || 0) > STALE_MS) {
+              hostRoster.delete(pid);
+              hubClientMap.delete(pid);
+              changed = true;
+            }
+          }
+          if (changed) hostBroadcastRoster();
+        } else {
+          publishMyPresence();
+        }
+      }, HEARTBEAT_MS);
+    }
+
+    function getHubId() {
+      return `${HUB_PREFIX}${lobbyCode}`;
+    }
+
+    function scheduleHubElection() {
+      clearTimeout(electTimer);
+      hubReady = false;
+      serverDot.className = 'status-dot';
+      hubRoleBadge.textContent = 'Re-electing Hub...';
+      const delay = 300 + Math.floor(Math.random() * 750);
+      electTimer = setTimeout(() => {
+        tryBecomeOrJoinHub();
+      }, delay);
+    }
+
+    function tryBecomeOrJoinHub() {
+      if (hubPeer) {
+        try { hubPeer.destroy(); } catch (e) {}
+        hubPeer = null;
+      }
+      isHubHost = false;
+      const hubId = getHubId();
+      logTech(`Trying to host lobby hub (${hubId})...`);
+
+      const candidate = new Peer(hubId, { debug: 0, config: ICE_CONFIG });
+
+      candidate.on('open', () => {
+        // I won! I am the Lobby Hub Host!
+        hubPeer = candidate;
+        isHubHost = true;
+        hubReady = true;
+        hostRoster.clear();
+        hubClientMap.clear();
+        hostRoster.set(myId, getSelfRecord());
+
+        serverDot.className = 'status-dot online';
+        hubRoleBadge.textContent = 'Lobby Active (Host)';
+        logTech(`Elected as Lobby Host for "${lobbyCode}". Active call stays P2P.`);
+        syncRosterFromList(Array.from(hostRoster.values()));
+
+        hubPeer.on('connection', (conn) => {
+          setupHostClientConn(conn);
+        });
+        hubPeer.on('disconnected', () => {
+          logTech('HubPeer disconnected. Reconnecting...');
+          hubPeer.reconnect();
+        });
+        hubPeer.on('error', (err) => {
+          logTech(`HubPeer err: ${err.type}`);
+        });
+      });
+
+      candidate.on('error', (err) => {
+        if (err.type === 'unavailable-id') {
+          // Someone else is already Hub Host — connect as a client!
+          try { candidate.destroy(); } catch (e) {}
+          logTech(`Lobby Host already exists (${hubId}). Connecting as member...`);
+          connectToExistingHub(hubId);
+        } else {
+          logTech(`Hub election err (${err.type}): ${err.message}`);
+          try { candidate.destroy(); } catch (e) {}
+          scheduleHubElection();
+        }
+      });
+    }
+
+    function setupHostClientConn(conn) {
+      let boundPeerId = null;
+
+      conn.on('data', (msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'presence' && msg.user && msg.user.id) {
+          boundPeerId = msg.user.id;
+          hubClientMap.set(boundPeerId, conn);
+          hostRoster.set(boundPeerId, { ...msg.user, lastSeen: Date.now() });
+          hostBroadcastRoster();
+        } else if (msg.type === 'bye' && msg.id) {
+          hostRoster.delete(msg.id);
+          hubClientMap.delete(msg.id);
+          hostBroadcastRoster();
+        } else if (msg.type === 'signal' && msg.to && msg.payload) {
+          if (msg.to === myId) {
+            handleIncomingSignal(msg.payload);
+          } else {
+            const dest = hubClientMap.get(msg.to);
+            if (dest && dest.open) {
+              dest.send(msg);
+            }
+          }
+        }
+      });
+
+      conn.on('close', () => {
+        if (boundPeerId) {
+          hostRoster.delete(boundPeerId);
+          hubClientMap.delete(boundPeerId);
+          logTech(`User disconnected from lobby: ${boundPeerId}`);
+          hostBroadcastRoster();
+          if (callMembers.has(boundPeerId)) {
+            handlePeerLeftCall(boundPeerId, 'disconnected');
+          }
+        }
+      });
+    }
+
+    function hostBroadcastRoster() {
+      const users = Array.from(hostRoster.values());
+      syncRosterFromList(users);
+      for (const conn of hubClientMap.values()) {
+        if (conn && conn.open) {
+          conn.send({ type: 'roster', users });
+        }
+      }
+    }
+
+    function connectToExistingHub(hubId) {
+      if (!peer || peer.destroyed) return;
+      if (hubClientConn) {
+        try { hubClientConn.close(); } catch (e) {}
+      }
+
+      const conn = peer.connect(hubId, { reliable: true });
+      hubClientConn = conn;
+      let opened = false;
+
+      const openTimeout = setTimeout(() => {
+        if (!opened) {
+          logTech('Hub connect timed out; retrying election...');
+          try { conn.close(); } catch (e) {}
+          scheduleHubElection();
+        }
+      }, 6000);
+
+      conn.on('open', () => {
+        opened = true;
+        clearTimeout(openTimeout);
+        hubReady = true;
+        isHubHost = false;
+        serverDot.className = 'status-dot online';
+        hubRoleBadge.textContent = 'Lobby Connected';
+        logTech(`Connected to Lobby Hub! Sending presence...`);
+        publishMyPresence();
+      });
+
+      conn.on('data', (msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'roster' && Array.isArray(msg.users)) {
+          syncRosterFromList(msg.users);
+        } else if (msg.type === 'signal' && msg.payload) {
+          handleIncomingSignal(msg.payload);
+        }
+      });
+
+      conn.on('close', () => {
+        clearTimeout(openTimeout);
+        logTech('Lobby Host closed tab — re-electing new Host (active calls stay live!)...');
+        scheduleHubElection();
+      });
+
+      conn.on('error', (err) => {
+        clearTimeout(openTimeout);
+        logTech(`Hub client conn err: ${err}`);
+      });
+    }
+
+    // ---------- MODE 2: Optional Firebase RTDB (REST + SSE, Zero SDK) ----------
+    function initFirebasePresence() {
+      logTech(`Connecting to Firebase RTDB lobby "${lobbyCode}"...`);
+      copyLinkBtn.disabled = false;
+      hubReady = true;
+      publishMyPresence();
+
+      const usersUrl = `${firebaseUrl}/lobbies/${encodeURIComponent(lobbyCode)}/users.json`;
+      const signalsUrl = `${firebaseUrl}/lobbies/${encodeURIComponent(lobbyCode)}/signals/${encodeURIComponent(myId)}.json`;
+
+      // Initial cleanup of my old signals
+      fetch(signalsUrl, { method: 'DELETE' }).catch(() => {});
+
+      const fbUsersData = {};
+      if (fbUsersEvents) fbUsersEvents.close();
+      fbUsersEvents = new EventSource(usersUrl);
+
+      fbUsersEvents.onopen = () => {
+        serverDot.className = 'status-dot online';
+        hubRoleBadge.textContent = 'Firebase Live';
+        logTech('Firebase Users SSE stream connected!');
+      };
+
+      const applyFbUsers = () => {
+        const now = Date.now();
+        const list = [];
+        for (const [k, v] of Object.entries(fbUsersData)) {
+          if (v && v.id && (v.id === myId || now - (v.lastSeen || 0) < STALE_MS)) {
+            list.push(v);
+          }
+        }
+        syncRosterFromList(list);
+      };
+
+      fbUsersEvents.addEventListener('put', (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.path === '/') {
+          Object.keys(fbUsersData).forEach(k => delete fbUsersData[k]);
+          if (msg.data && typeof msg.data === 'object') Object.assign(fbUsersData, msg.data);
+        } else {
+          const id = msg.path.replace(/^\//, '');
+          if (msg.data === null) delete fbUsersData[id];
+          else fbUsersData[id] = msg.data;
+        }
+        applyFbUsers();
+      });
+
+      fbUsersEvents.addEventListener('patch', (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.path === '/' && msg.data) {
+          Object.assign(fbUsersData, msg.data);
+          applyFbUsers();
+        }
+      });
+
+      fbUsersEvents.onerror = () => {
+        serverDot.className = 'status-dot error';
+        hubRoleBadge.textContent = 'FB Error (Check URL/Rules)';
+      };
+
+      // Signals SSE
+      if (fbEvents) fbEvents.close();
+      fbEvents = new EventSource(signalsUrl);
+      const seenKeys = new Set();
+
+      const processSignalObj = (key, val) => {
+        if (!val || seenKeys.has(key)) return;
+        seenKeys.add(key);
+        if (Date.now() - (val.ts || 0) < 25000) {
+          handleIncomingSignal(val);
+        }
+        // Delete consumed signal to keep DB tiny
+        fetch(`${firebaseUrl}/lobbies/${encodeURIComponent(lobbyCode)}/signals/${encodeURIComponent(myId)}/${encodeURIComponent(key)}.json`, { method: 'DELETE' }).catch(() => {});
+      };
+
+      fbEvents.addEventListener('put', (e) => {
+        const msg = JSON.parse(e.data);
+        if (!msg.data) return;
+        if (msg.path === '/') {
+          for (const [k, v] of Object.entries(msg.data)) processSignalObj(k, v);
+        } else {
+          processSignalObj(msg.path.replace(/^\//, ''), msg.data);
+        }
+      });
+
+      heartbeatTimer = setInterval(() => {
+        publishMyPresence();
+        applyFbUsers();
+      }, HEARTBEAT_MS);
+    }
+
+    // =====================================================
+    // Roster Rendering (Free Online vs Busy Online)
+    // =====================================================
+    function syncRosterFromList(users) {
+      const incomingIds = new Set();
+      for (const u of users) {
+        if (!u || !u.id) continue;
+        incomingIds.add(u.id);
+        roster.set(u.id, u);
+        if (memberMedia.has(u.id) && u.name) {
+          memberMedia.get(u.id).name = u.name;
+        }
+      }
+      for (const pid of Array.from(roster.keys())) {
+        if (pid !== myId && !incomingIds.has(pid)) {
+          roster.delete(pid);
+          selectedForGroup.delete(pid);
+          if (directChatPeerId === pid && !inCall) {
+            directChatPeerId = null;
+            updateChatUIState();
+          }
+        }
+      }
+      // Clean selections if user turned busy
+      for (const pid of Array.from(selectedForGroup)) {
+        const u = roster.get(pid);
+        if (!u || u.status !== 'free') selectedForGroup.delete(pid);
+      }
+      renderOnlineList();
+    }
+
+    function renderOnlineList() {
+      const others = Array.from(roster.values())
+        .filter(u => u.id !== myId)
+        .sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === 'free' ? -1 : 1));
+
+      onlineCount.textContent = String(others.length + 1);
+      userList.innerHTML = '';
+
+      if (others.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-list';
+        empty.innerHTML = 'Lobby mein abhi koi aur nahi hai.<br/><strong>Copy Invite Link</strong> dabakar apne dusre phone ya dosto ko bhejein!';
+        userList.appendChild(empty);
+      } else {
+        for (const u of others) {
+          const isBusy = u.status === 'busy';
+          const isInMyCall = callMembers.has(u.id);
+          const item = document.createElement('div');
+          item.className = `user-item ${isBusy && !isInMyCall ? 'busy-item' : ''}`;
+
+          const top = document.createElement('div');
+          top.className = 'user-item-top';
+
+          if (!inCall && !isBusy) {
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = selectedForGroup.has(u.id);
+            cb.addEventListener('change', () => {
+              if (cb.checked) {
+                if (selectedForGroup.size >= MAX_CALL_MEMBERS - 1) {
+                  cb.checked = false;
+                  showToast(`Max ${MAX_CALL_MEMBERS} log (aapko milakar) ek saath call par ho sakte hain.`);
+                  return;
+                }
+                selectedForGroup.add(u.id);
+              } else {
+                selectedForGroup.delete(u.id);
+              }
+              updateGroupButtons();
+            });
+            top.appendChild(cb);
+          }
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'user-name';
+          nameSpan.style.flex = '1';
+          nameSpan.textContent = u.name;
+
+          const badge = document.createElement('span');
+          if (isInMyCall) {
+            badge.className = 'state-badge busy';
+            badge.textContent = '● In Your Call';
+          } else if (pendingInvites.has(u.id)) {
+            badge.className = 'state-badge ringing';
+            badge.textContent = '● Ringing...';
+          } else if (isBusy) {
+            badge.className = 'state-badge busy';
+            badge.textContent = '● Busy Online';
+          } else {
+            badge.className = 'state-badge free';
+            badge.textContent = '● Free Online';
+          }
+
+          top.appendChild(nameSpan);
+          top.appendChild(badge);
+          item.appendChild(top);
+
+          const actions = document.createElement('div');
+          actions.className = 'user-item-actions';
+
+          if (!inCall) {
+            const callBtn = document.createElement('button');
+            callBtn.className = isBusy ? 'btn-sm' : 'btn-sm btn-green';
+            callBtn.textContent = isBusy ? 'Busy' : '📞 Call';
+            callBtn.disabled = isBusy;
+            if (isBusy) callBtn.title = 'Yeh user abhi kisi call mein busy hain.';
+            callBtn.addEventListener('click', () => openStartCallModal([u.id]));
+
+            const chatBtn = document.createElement('button');
+            chatBtn.className = 'btn-sm';
+            chatBtn.textContent = '💬 Chat';
+            chatBtn.disabled = isBusy;
+            if (isBusy) chatBtn.title = 'Busy user ko abhi message nahi bhej sakte.';
+            chatBtn.addEventListener('click', () => selectDirectChat(u.id));
+
+            actions.appendChild(callBtn);
+            actions.appendChild(chatBtn);
+          } else {
+            // I am already inside a call: I can invite additional FREE users if room < MAX
+            if (!isInMyCall && !isBusy && !pendingInvites.has(u.id) && (callMembers.size + pendingInvites.size) < MAX_CALL_MEMBERS) {
+              const invBtn = document.createElement('button');
+              invBtn.className = 'btn-sm btn-primary';
+              invBtn.textContent = '+ Invite to Call';
+              invBtn.addEventListener('click', () => invitePeerIntoExistingCall(u.id));
+              actions.appendChild(invBtn);
+            } else if (!isInMyCall && isBusy) {
+              const lockTag = document.createElement('span');
+              lockTag.style.fontSize = '11px';
+              lockTag.style.color = '#fca5a5';
+              lockTag.textContent = 'Busy in another call';
+              actions.appendChild(lockTag);
+            }
+          }
+
+          if (actions.childNodes.length > 0) item.appendChild(actions);
+          userList.appendChild(item);
+        }
+      }
+
+      updateGroupButtons();
+    }
+
+    function updateGroupButtons() {
+      const freeOthers = Array.from(roster.values()).filter(u => u.id !== myId && u.status === 'free');
+      startGroupBtn.textContent = `🎥 Start Group Call (${selectedForGroup.size} Selected)`;
+      startGroupBtn.disabled = inCall || selectedForGroup.size === 0;
+      callAllFreeBtn.disabled = inCall || freeOthers.length === 0;
+    }
+
+    // =====================================================
+    // Signaling Handler (Strict Busy Isolation + Full Mesh)
+    // =====================================================
+    function handleIncomingSignal(msg) {
+      if (!msg || !msg.type || !msg.from) return;
+
+      switch (msg.type) {
+        case 'call-invite': {
+          // STRICT BUSY GUARD: Outsider CANNOT disturb someone inside an active call
+          if (inCall && msg.groupId !== activeGroupId) {
+            logTech(`Blocked call-invite from ${msg.from} (I am BUSY in ${activeGroupId}).`);
+            sendSignal(msg.from, { type: 'call-busy', groupId: msg.groupId });
+            return;
+          }
+          if (pendingIncomingInvite) {
+            sendSignal(msg.from, { type: 'call-busy', groupId: msg.groupId });
+            return;
+          }
+          pendingIncomingInvite = msg;
+          const count = Array.isArray(msg.members) ? msg.members.length : 1;
+          $('incomingTitle').textContent = count > 1 ? `👥 Group Meeting Invite (${count} inside)` : '📲 Incoming Call';
+          $('incomingDesc').textContent = `${msg.fromName || msg.from} aapko call/meeting mein bula rahe hain. Bina mic/cam ke bhi join kar sakte hain:`;
+          incomingModal.classList.add('open');
+          startRingtone();
+          logTech(`Incoming call-invite from ${msg.fromName} (group: ${msg.groupId})`);
+          break;
+        }
+
+        case 'call-busy': {
+          pendingInvites.delete(msg.from);
+          showToast(`${getPeerName(msg.from)} abhi dusri call mein Busy hain!`);
+          logTech(`Auto-rejected as BUSY by ${msg.from}`);
+          checkEmptyOutgoingCall();
+          renderOnlineList();
+          break;
+        }
+
+        case 'call-reject': {
+          pendingInvites.delete(msg.from);
+          showToast(`${getPeerName(msg.from)} ne call Decline kar di.`);
+          logTech(`Call declined by ${msg.from}`);
+          checkEmptyOutgoingCall();
+          renderOnlineList();
+          break;
+        }
+
+        case 'call-join': {
+          if (!inCall || msg.groupId !== activeGroupId) return;
+          pendingInvites.delete(msg.from);
+          clearRingBannerIfDone();
+
+          logTech(`${msg.fromName || msg.from} joined group ${activeGroupId} (mic:${msg.mic}, cam:${msg.cam})`);
+          callMembers.add(msg.from);
+          memberMedia.set(msg.from, { name: msg.fromName || msg.from, mic: Boolean(msg.mic), cam: Boolean(msg.cam) });
+          addChatMessage(`${msg.fromName || msg.from} joined the call`, 'system');
+
+          // Reply with my current full member list so mesh converges even on simultaneous accepts
+          sendSignal(msg.from, {
+            type: 'call-member-sync',
+            groupId: activeGroupId,
+            members: Array.from(callMembers),
+            mic: Boolean(localAudioTrack),
+            cam: Boolean(localVideoTrack)
+          });
+
+          ensureMeshConnection(msg.from);
+          renderStageTiles();
+          renderOnlineList();
+          updateChatUIState();
+          break;
+        }
+
+        case 'call-member-sync': {
+          if (!inCall || msg.groupId !== activeGroupId) return;
+          pendingInvites.delete(msg.from);
+          clearRingBannerIfDone();
+
+          callMembers.add(msg.from);
+          memberMedia.set(msg.from, { name: msg.fromName || msg.from, mic: Boolean(msg.mic), cam: Boolean(msg.cam) });
+          ensureMeshConnection(msg.from);
+
+          if (Array.isArray(msg.members)) {
+            for (const m of msg.members) {
+              if (m && m !== myId && !callMembers.has(m)) {
+                callMembers.add(m);
+                if (!memberMedia.has(m)) {
+                  memberMedia.set(m, { name: getPeerName(m), mic: false, cam: false });
+                }
+                sendSignal(m, {
+                  type: 'call-join',
+                  groupId: activeGroupId,
+                  mic: Boolean(localAudioTrack),
+                  cam: Boolean(localVideoTrack)
+                });
+                ensureMeshConnection(m);
+              }
+            }
+          }
+          renderStageTiles();
+          renderOnlineList();
+          break;
+        }
+
+        case 'media-state': {
+          if (!callMembers.has(msg.from)) return;
+          const prev = memberMedia.get(msg.from) || { name: msg.fromName || msg.from };
+          memberMedia.set(msg.from, { name: msg.fromName || prev.name, mic: Boolean(msg.mic), cam: Boolean(msg.cam) });
+          updateTileVisuals(msg.from);
+          break;
+        }
+
+        case 'rtc-offer': {
+          if (!inCall || msg.groupId !== activeGroupId) return;
+          handleRtcOffer(msg.from, msg.sdp);
+          break;
+        }
+
+        case 'rtc-answer': {
+          if (!inCall || msg.groupId !== activeGroupId) return;
+          handleRtcAnswer(msg.from, msg.sdp);
+          break;
+        }
+
+        case 'rtc-ice': {
+          if (!inCall || msg.groupId !== activeGroupId) return;
+          handleRtcIce(msg.from, msg.candidate);
+          break;
+        }
+
+        case 'call-leave': {
+          if (msg.groupId === activeGroupId) {
+            handlePeerLeftCall(msg.from, 'left');
+          } else if (pendingIncomingInvite && pendingIncomingInvite.groupId === msg.groupId) {
+            stopRingtone();
+            incomingModal.classList.remove('open');
+            pendingIncomingInvite = null;
+            showToast('Caller ne call cancel kar di.');
+          }
+          break;
+        }
+
+        case 'group-chat': {
+          // Strict isolation: only members inside the same active meeting see this!
+          if (!inCall || msg.groupId !== activeGroupId) return;
+          addChatMessage(msg.text, 'peer', msg.fromName || msg.from);
+          break;
+        }
+
+        case 'direct-chat': {
+          // Ignore outsider direct chat while inside a call
+          if (inCall) return;
+          if (directChatPeerId !== msg.from) {
+            directChatPeerId = msg.from;
+            updateChatUIState();
+            showToast(`New message from ${msg.fromName || msg.from}`);
+          }
+          addChatMessage(msg.text, 'peer', msg.fromName || msg.from);
+          break;
+        }
+      }
+    }
+
+    // =====================================================
+    // One-Sided Media Control (Mic & Cam completely independent)
+    // =====================================================
+    async function enableMic() {
+      if (localAudioTrack) return true;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('HTTPS zaroori hai — browser ne Mic block kiya.');
+        return false;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+          video: false
+        });
+        localAudioTrack = stream.getAudioTracks()[0];
+        logTech('Local Mic ON (track acquired)');
+
+        // Push instantly to all active peers without renegotiation
+        for (const [pid, tx] of transceivers.entries()) {
+          if (tx.audio) {
+            await tx.audio.sender.replaceTrack(localAudioTrack);
+            logTech(`Replaced audio track live -> ${pid}`);
+          }
+        }
+        setupLocalAnalyser();
+        updateMediaButtons();
+        broadcastMediaState();
+        updateTileVisuals(myId);
+        return true;
+      } catch (err) {
+        logTech(`Mic unavailable (${err.name}): continuing Listen-Only`);
+        showToast('Mic nahi mila ya permission off hai — aap sunna aur chat jaari rakh sakte hain!', 3600);
+        return false;
+      }
+    }
+
+    async function disableMic() {
+      if (!localAudioTrack) return;
+      localAudioTrack.stop();
+      localAudioTrack = null;
+      if (localAudioAnalyserCleanup) { localAudioAnalyserCleanup(); localAudioAnalyserCleanup = null; }
+      for (const tx of transceivers.values()) {
+        if (tx.audio) await tx.audio.sender.replaceTrack(null);
+      }
+      logTech('Local Mic OFF (hardware released)');
+      updateMediaButtons();
+      broadcastMediaState();
+      updateTileVisuals(myId);
+    }
+
+    async function enableCam() {
+      if (localVideoTrack) return true;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('HTTPS zaroori hai — browser ne Camera block kiya.');
+        return false;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        localVideoTrack = stream.getVideoTracks()[0];
+        logTech('Local Cam ON (track acquired)');
+
+        for (const [pid, tx] of transceivers.entries()) {
+          if (tx.video) {
+            await tx.video.sender.replaceTrack(localVideoTrack);
+            logTech(`Replaced video track live -> ${pid}`);
+          }
+        }
+        updateMediaButtons();
+        broadcastMediaState();
+        updateTileVisuals(myId);
+        return true;
+      } catch (err) {
+        logTech(`Cam unavailable (${err.name}): continuing Watch/Audio-Only`);
+        showToast('Camera nahi mila ya permission off hai — aap dusron ko dekh/sun sakte hain!', 3600);
+        return false;
+      }
+    }
+
+    async function disableCam() {
+      if (!localVideoTrack) return;
+      localVideoTrack.stop();
+      localVideoTrack = null;
+      for (const tx of transceivers.values()) {
+        if (tx.video) await tx.video.sender.replaceTrack(null);
+      }
+      logTech('Local Cam OFF (hardware released)');
+      updateMediaButtons();
+      broadcastMediaState();
+      updateTileVisuals(myId);
+    }
+
+    async function flipCamera() {
+      if (!localVideoTrack) return;
+      const prevMode = facingMode;
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        const newTrack = stream.getVideoTracks()[0];
+        const oldTrack = localVideoTrack;
+        localVideoTrack = newTrack;
+
+        for (const tx of transceivers.values()) {
+          if (tx.video) await tx.video.sender.replaceTrack(newTrack);
+        }
+        oldTrack.stop();
+        updateTileVisuals(myId);
+        logTech(`Camera flipped to ${facingMode}`);
+      } catch (err) {
+        facingMode = prevMode;
+        showToast('Dusra camera available nahi hai.');
+      }
+    }
+
+    async function applyPreferredMedia(mode) {
+      // mode: 'none' | 'mic' | 'both'
+      if (mode === 'mic') {
+        await enableMic();
+      } else if (mode === 'both') {
+        await enableMic();
+        await enableCam();
+      }
+      // If mode === 'none', we deliberately DO NOT call getUserMedia at all!
+    }
+
+    function updateMediaButtons() {
+      const micOn = Boolean(localAudioTrack);
+      const camOn = Boolean(localVideoTrack);
+      micToggleBtn.textContent = micOn ? '🎤 Mic On' : '🔇 Mic Off';
+      micToggleBtn.className = micOn ? 'ctrl-on' : 'ctrl-off';
+      camToggleBtn.textContent = camOn ? '📷 Cam On' : '🚫 Cam Off';
+      camToggleBtn.className = camOn ? 'ctrl-on' : 'ctrl-off';
+      flipCamBtn.disabled = !camOn;
+    }
+
+    function broadcastMediaState() {
+      if (!inCall) return;
+      memberMedia.set(myId, { name: myName, mic: Boolean(localAudioTrack), cam: Boolean(localVideoTrack) });
+      for (const pid of callMembers) {
+        if (pid !== myId) {
+          sendSignal(pid, {
+            type: 'media-state',
+            groupId: activeGroupId,
+            mic: Boolean(localAudioTrack),
+            cam: Boolean(localVideoTrack)
+          });
+        }
+      }
+    }
+
+    // =====================================================
+    // Call Initiation, Invite, Accept, Leave & Full-Mesh
+    // =====================================================
+    function openStartCallModal(targetIds) {
+      const clean = targetIds.filter(id => id !== myId && roster.get(id)?.status === 'free');
+      if (clean.length === 0) {
+        showToast('Koi Free Online user select nahi hai.');
+        return;
+      }
+      pendingCallTargets = clean.slice(0, MAX_CALL_MEMBERS - 1);
+      if (pendingCallTargets.length === 1) {
+        $('startCallTitle').textContent = `Call ${getPeerName(pendingCallTargets[0])}`;
+      } else {
+        $('startCallTitle').textContent = `Start Group Call (${pendingCallTargets.length} People)`;
+      }
+      startCallModal.classList.add('open');
+    }
+
+    async function launchOutgoingCall(mediaMode) {
+      startCallModal.classList.remove('open');
+      if (pendingCallTargets.length === 0) return;
+
+      const targets = [...pendingCallTargets];
+      pendingCallTargets = [];
+
+      inCall = true;
+      activeGroupId = 'grp-' + Math.random().toString(36).slice(2, 9);
+      callMembers.clear();
+      pendingInvites.clear();
+      callMembers.add(myId);
+      memberMedia.clear();
+      selectedForGroup.clear();
+
+      await applyPreferredMedia(mediaMode);
+      memberMedia.set(myId, { name: myName, mic: Boolean(localAudioTrack), cam: Boolean(localVideoTrack) });
+
+      updateHeaderUI();
+      publishMyPresence();
+      renderStageTiles();
+      updateChatUIState();
+      leaveCallBtn.disabled = false;
+      startTimer();
+
+      for (const tid of targets) {
+        pendingInvites.add(tid);
+        sendSignal(tid, {
+          type: 'call-invite',
+          groupId: activeGroupId,
+          members: [myId]
+        });
+      }
+
+      showRingBanner(`Calling ${targets.map(getPeerName).join(', ')}...`);
+      renderOnlineList();
+      logTech(`Started call ${activeGroupId} -> inviting [${targets.join(', ')}] (mode: ${mediaMode})`);
+
+      clearTimeout(ringTimeoutHandle);
+      ringTimeoutHandle = setTimeout(() => {
+        if (inCall && callMembers.size === 1) {
+          pendingInvites.clear();
+          showToast('Kisi ne call pick nahi ki.');
+          leaveCall();
+        } else {
+          pendingInvites.clear();
+          clearRingBannerIfDone();
+          renderOnlineList();
+        }
+      }, RING_TIMEOUT_MS);
+    }
+
+    function invitePeerIntoExistingCall(tid) {
+      if (!inCall || !activeGroupId) return;
+      if (callMembers.size + pendingInvites.size >= MAX_CALL_MEMBERS) {
+        showToast(`Room full (Max ${MAX_CALL_MEMBERS}).`);
+        return;
+      }
+      pendingInvites.add(tid);
+      sendSignal(tid, {
+        type: 'call-invite',
+        groupId: activeGroupId,
+        members: Array.from(callMembers)
+      });
+      showToast(`Invited ${getPeerName(tid)} to the meeting.`);
+      showRingBanner(`Inviting ${getPeerName(tid)}...`);
+      renderOnlineList();
+    }
+
+    async function acceptIncomingInvite(mediaMode) {
+      stopRingtone();
+      incomingModal.classList.remove('open');
+      const inv = pendingIncomingInvite;
+      pendingIncomingInvite = null;
+      if (!inv) return;
+
+      inCall = true;
+      activeGroupId = inv.groupId;
+      callMembers.clear();
+      pendingInvites.clear();
+      memberMedia.clear();
+      selectedForGroup.clear();
+      callMembers.add(myId);
+
+      await applyPreferredMedia(mediaMode);
+      memberMedia.set(myId, { name: myName, mic: Boolean(localAudioTrack), cam: Boolean(localVideoTrack) });
+
+      updateHeaderUI();
+      publishMyPresence();
+      leaveCallBtn.disabled = false;
+      startTimer();
+
+      const initialTargets = new Set([inv.from, ...(Array.isArray(inv.members) ? inv.members : [])]);
+      initialTargets.delete(myId);
+
+      for (const pid of initialTargets) {
+        callMembers.add(pid);
+        memberMedia.set(pid, { name: getPeerName(pid), mic: false, cam: false });
+        sendSignal(pid, {
+          type: 'call-join',
+          groupId: activeGroupId,
+          mic: Boolean(localAudioTrack),
+          cam: Boolean(localVideoTrack)
+        });
+        ensureMeshConnection(pid);
+      }
+
+      renderStageTiles();
+      renderOnlineList();
+      updateChatUIState();
+      addChatMessage('You joined the call (Mic & Cam can be toggled anytime)', 'system');
+      logTech(`Accepted invite to ${activeGroupId} with mode=${mediaMode}`);
+    }
+
+    function declineIncomingInvite() {
+      stopRingtone();
+      incomingModal.classList.remove('open');
+      if (pendingIncomingInvite) {
+        sendSignal(pendingIncomingInvite.from, {
+          type: 'call-reject',
+          groupId: pendingIncomingInvite.groupId
+        });
+        pendingIncomingInvite = null;
+      }
+    }
+
+    function showRingBanner(txt) {
+      ringingBanner.textContent = txt;
+      ringingBanner.classList.add('show');
+    }
+
+    function clearRingBannerIfDone() {
+      if (pendingInvites.size === 0) {
+        ringingBanner.classList.remove('show');
+        clearTimeout(ringTimeoutHandle);
+      }
+    }
+
+    function checkEmptyOutgoingCall() {
+      clearRingBannerIfDone();
+      if (inCall && callMembers.size === 1 && pendingInvites.size === 0) {
+        leaveCall('No one joined — wapas Free Online.');
+      }
+    }
+
+    function handlePeerLeftCall(pid, reason) {
+      if (!callMembers.has(pid)) return;
+      callMembers.delete(pid);
+      memberMedia.delete(pid);
+      closePeerConnection(pid);
+      addChatMessage(`${getPeerName(pid)} ${reason === 'disconnected' ? 'disconnected' : 'left the call'}`, 'system');
+      logTech(`Peer ${pid} removed from call (${reason}).`);
+      renderStageTiles();
+      renderOnlineList();
+
+      if (inCall && callMembers.size === 1 && pendingInvites.size === 0) {
+        leaveCall('Call ended — aap wapas Free Online hain.');
+      }
+    }
+
+    async function leaveCall(toastText = '') {
+      const oldGroup = activeGroupId;
+      const oldMembers = Array.from(callMembers);
+      const oldInvites = Array.from(pendingInvites);
+
+      for (const pid of [...oldMembers, ...oldInvites]) {
+        if (pid !== myId) {
+          sendSignal(pid, { type: 'call-leave', groupId: oldGroup });
+        }
+      }
+
+      clearTimeout(ringTimeoutHandle);
+      ringingBanner.classList.remove('show');
+      stopTimer();
+
+      for (const pid of Array.from(peerConns.keys())) {
+        closePeerConnection(pid);
+      }
+      callMembers.clear();
+      pendingInvites.clear();
+      memberMedia.clear();
+      inCall = false;
+      activeGroupId = null;
+      leaveCallBtn.disabled = true;
+
+      // Turn off hardware cleanly when leaving call
+      if (localAudioTrack) { localAudioTrack.stop(); localAudioTrack = null; }
+      if (localVideoTrack) { localVideoTrack.stop(); localVideoTrack = null; }
+      if (localAudioAnalyserCleanup) { localAudioAnalyserCleanup(); localAudioAnalyserCleanup = null; }
+      updateMediaButtons();
+
+      updateHeaderUI();
+      publishMyPresence();
+      renderStageTiles();
+      renderOnlineList();
+      updateChatUIState();
+
+      if (toastText) showToast(toastText);
+      logTech(`Left call ${oldGroup || ''}. Status -> FREE ONLINE.`);
+    }
+
+    // =====================================================
+    // Native WebRTC Full-Mesh Engine (Pre-allocated sendrecv Transceivers)
+    // =====================================================
+    function ensureMeshConnection(remoteId) {
+      if (remoteId === myId || peerConns.has(remoteId)) return;
+
+      const pc = new RTCPeerConnection(ICE_CONFIG);
+      peerConns.set(remoteId, pc);
+      pendingIce.set(remoteId, []);
+      remoteStreams.set(remoteId, new MediaStream());
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          sendSignal(remoteId, {
+            type: 'rtc-ice',
+            groupId: activeGroupId,
+            candidate: e.candidate.toJSON()
+          });
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const st = pc.iceConnectionState;
+        logTech(`ICE [${getPeerName(remoteId)}]: ${st}`);
+        const badge = document.getElementById(`ice-${remoteId}`);
+        if (badge) badge.textContent = st === 'connected' || st === 'completed' ? '● Live' : st;
+        if (st === 'failed') {
+          showToast(`${getPeerName(remoteId)} ke saath network block ho raha hai (Wi-Fi try karein).`);
+        }
+      };
+
+      pc.ontrack = (e) => {
+        const stream = remoteStreams.get(remoteId) || new MediaStream();
+        remoteStreams.set(remoteId, stream);
+        if (!stream.getTracks().some(t => t.id === e.track.id)) {
+          stream.addTrack(e.track);
+        }
+        attachRemoteMedia(remoteId, e.track);
+      };
+
+      // Deterministic Tie-Breaker prevents Offer Glare!
+      if (myId < remoteId) {
+        initiateOffer(remoteId, pc);
+      } else {
+        logTech(`Waiting for Offer from ${getPeerName(remoteId)} (tie-breaker)...`);
+      }
+    }
+
+    async function initiateOffer(remoteId, pc) {
+      try {
+        // Reserve BOTH audio & video slots as sendrecv regardless of whether we currently have mic/cam!
+        const audioTx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+        const videoTx = pc.addTransceiver('video', { direction: 'sendrecv' });
+        transceivers.set(remoteId, { audio: audioTx, video: videoTx });
+
+        if (localAudioTrack) await audioTx.sender.replaceTrack(localAudioTrack);
+        if (localVideoTrack) await videoTx.sender.replaceTrack(localVideoTrack);
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendSignal(remoteId, {
+          type: 'rtc-offer',
+          groupId: activeGroupId,
+          sdp: pc.localDescription
+        });
+        logTech(`Sent sendrecv Offer -> ${getPeerName(remoteId)}`);
+      } catch (err) {
+        logTech(`Offer error (${remoteId}): ${err.message}`);
+      }
+    }
+
+    async function handleRtcOffer(remoteId, sdp) {
+      ensureMeshConnection(remoteId);
+      const pc = peerConns.get(remoteId);
+      if (!pc) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+
+        // Force sendrecv on matched transceivers so Answerer can turn Mic/Cam ON anytime mid-call!
+        let audioTx = null;
+        let videoTx = null;
+        for (const tx of pc.getTransceivers()) {
+          const kind = tx.receiver?.track?.kind || tx.sender?.track?.kind;
+          if (kind === 'audio' || kind === 'video') {
+            tx.direction = 'sendrecv';
+            if (kind === 'audio') {
+              audioTx = tx;
+              if (localAudioTrack) await tx.sender.replaceTrack(localAudioTrack);
+            } else {
+              videoTx = tx;
+              if (localVideoTrack) await tx.sender.replaceTrack(localVideoTrack);
+            }
+          }
+        }
+        transceivers.set(remoteId, { audio: audioTx, video: videoTx });
+
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        sendSignal(remoteId, {
+          type: 'rtc-answer',
+          groupId: activeGroupId,
+          sdp: pc.localDescription
+        });
+        logTech(`Sent sendrecv Answer -> ${getPeerName(remoteId)}`);
+        await flushPendingIce(remoteId, pc);
+      } catch (err) {
+        logTech(`Handle offer err (${remoteId}): ${err.message}`);
+      }
+    }
+
+    async function handleRtcAnswer(remoteId, sdp) {
+      const pc = peerConns.get(remoteId);
+      if (!pc) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        logTech(`Received Answer <- ${getPeerName(remoteId)}`);
+        await flushPendingIce(remoteId, pc);
+      } catch (err) {
+        logTech(`Handle answer err (${remoteId}): ${err.message}`);
+      }
+    }
+
+    async function handleRtcIce(remoteId, candidate) {
+      const pc = peerConns.get(remoteId);
+      if (!pc || !pc.remoteDescription) {
+        if (!pendingIce.has(remoteId)) pendingIce.set(remoteId, []);
+        pendingIce.get(remoteId).push(candidate);
+        return;
+      }
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (err) {
+        logTech(`ICE add err: ${err.message}`);
+      }
+    }
+
+    async function flushPendingIce(remoteId, pc) {
+      const q = pendingIce.get(remoteId) || [];
+      pendingIce.set(remoteId, []);
+      for (const cand of q) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (e) {}
+      }
+    }
+
+    function closePeerConnection(pid) {
+      const pc = peerConns.get(pid);
+      if (pc) {
+        try { pc.close(); } catch (e) {}
+        peerConns.delete(pid);
+      }
+      transceivers.delete(pid);
+      remoteStreams.delete(pid);
+      pendingIce.delete(pid);
+      if (audioAnalysers.has(pid)) {
+        audioAnalysers.get(pid)();
+        audioAnalysers.delete(pid);
+      }
+      const audEl = document.getElementById(`aud-${pid}`);
+      if (audEl) audEl.remove();
+    }
+
+    // =====================================================
+    // Stage Tile Rendering + Speaking Ring Indicator
+    // =====================================================
+    function attachRemoteMedia(pid, track) {
+      if (track.kind === 'audio') {
+        let audEl = document.getElementById(`aud-${pid}`);
+        if (!audEl) {
+          audEl = document.createElement('audio');
+          audEl.id = `aud-${pid}`;
+          audEl.autoplay = true;
+          audEl.playsInline = true;
+          audioBin.appendChild(audEl);
+        }
+        const aStream = new MediaStream([track]);
+        audEl.srcObject = aStream;
+        audEl.play().catch(() => {});
+        setupRemoteAnalyser(pid, aStream);
+      } else if (track.kind === 'video') {
+        const vidEl = document.getElementById(`vid-${pid}`);
+        if (vidEl) {
+          vidEl.srcObject = new MediaStream([track]);
+          vidEl.play().catch(() => {});
+        }
+      }
+    }
+
+    function setupLocalAnalyser() {
+      if (localAudioAnalyserCleanup) { localAudioAnalyserCleanup(); localAudioAnalyserCleanup = null; }
+      if (!localAudioTrack) return;
+      localAudioAnalyserCleanup = createSpeakingDetector(myId, new MediaStream([localAudioTrack]));
+    }
+
+    function setupRemoteAnalyser(pid, stream) {
+      if (audioAnalysers.has(pid)) audioAnalysers.get(pid)();
+      audioAnalysers.set(pid, createSpeakingDetector(pid, stream));
+    }
+
+    function createSpeakingDetector(pid, stream) {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const iv = setInterval(() => {
+          const tile = document.getElementById(`tile-${pid}`);
+          if (!tile) return;
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const avg = sum / data.length;
+          tile.classList.toggle('speaking', avg > 14);
+        }, 180);
+        return () => {
+          clearInterval(iv);
+          ctx.close().catch(() => {});
+          const tile = document.getElementById(`tile-${pid}`);
+          if (tile) tile.classList.remove('speaking');
+        };
+      } catch (e) {
+        return () => {};
+      }
+    }
+
+    function renderStageTiles() {
+      const members = Array.from(callMembers);
+      roomCountBadge.textContent = inCall
+        ? `In Call: ${members.length} / ${MAX_CALL_MEMBERS}`
+        : `Idle · Max ${MAX_CALL_MEMBERS} P2P`;
+
+      if (!inCall || members.length === 0) {
+        stageHeaderText.textContent = 'Audio / Video Stage';
+        stagePlaceholder.style.display = 'block';
+        videoGrid.className = 'video-grid';
+        videoGrid.innerHTML = '';
+        return;
+      }
+
+      stageHeaderText.textContent = members.length > 2 ? `Group Meeting (${members.length})` : 'Direct Call';
+      stagePlaceholder.style.display = 'none';
+      const capped = Math.min(members.length, 6);
+      videoGrid.className = `video-grid active count-${capped}`;
+
+      // Remove tiles for users who left
+      for (const child of Array.from(videoGrid.children)) {
+        const pid = child.dataset.pid;
+        if (!callMembers.has(pid)) child.remove();
+      }
+
+      // Add missing tiles (preserving existing video/audio elements!)
+      for (const pid of members) {
+        if (!document.getElementById(`tile-${pid}`)) {
+          const isMe = pid === myId;
+          const tile = document.createElement('div');
+          tile.id = `tile-${pid}`;
+          tile.className = 'tile';
+          tile.dataset.pid = pid;
+
+          const video = document.createElement('video');
+          video.id = `vid-${pid}`;
+          video.autoplay = true;
+          video.playsInline = true;
+          video.muted = true; // Audio handled cleanly by dedicated <audio> tags
+          if (isMe && facingMode === 'user') video.classList.add('mirror');
+          tile.appendChild(video);
+
+          const avatarLayer = document.createElement('div');
+          avatarLayer.id = `av-${pid}`;
+          avatarLayer.className = 'tile-avatar-layer';
+          const circle = document.createElement('div');
+          circle.id = `avc-${pid}`;
+          circle.className = 'avatar-circle';
+          const note = document.createElement('div');
+          note.id = `note-${pid}`;
+          note.className = 'tile-mode-note';
+          avatarLayer.appendChild(circle);
+          avatarLayer.appendChild(note);
+          tile.appendChild(avatarLayer);
+
+          if (!isMe) {
+            const topBadge = document.createElement('div');
+            topBadge.id = `ice-${pid}`;
+            topBadge.className = 'tile-top-badge';
+            topBadge.textContent = 'connecting...';
+            tile.appendChild(topBadge);
+          }
+
+          const labelBar = document.createElement('div');
+          labelBar.className = 'tile-label';
+          const namePill = document.createElement('span');
+          namePill.id = `name-${pid}`;
+          namePill.className = 'tile-name-pill';
+          const iconsPill = document.createElement('span');
+          iconsPill.id = `icons-${pid}`;
+          iconsPill.className = 'tile-media-icons';
+          labelBar.appendChild(namePill);
+          labelBar.appendChild(iconsPill);
+          tile.appendChild(labelBar);
+
+          videoGrid.appendChild(tile);
+
+          // Bind any existing remote tracks
+          if (!isMe && remoteStreams.has(pid)) {
+            const vTracks = remoteStreams.get(pid).getVideoTracks();
+            if (vTracks[0]) {
+              video.srcObject = new MediaStream([vTracks[0]]);
+              video.play().catch(() => {});
+            }
+          }
+        }
+        updateTileVisuals(pid);
+      }
+    }
+
+    function updateTileVisuals(pid) {
+      const tile = document.getElementById(`tile-${pid}`);
+      if (!tile) return;
+      const isMe = pid === myId;
+      const st = isMe
+        ? { name: myName, mic: Boolean(localAudioTrack), cam: Boolean(localVideoTrack) }
+        : (memberMedia.get(pid) || { name: getPeerName(pid), mic: false, cam: false });
+
+      const nameEl = document.getElementById(`name-${pid}`);
+      if (nameEl) nameEl.textContent = isMe ? `${st.name} (You)` : st.name;
+
+      const circleEl = document.getElementById(`avc-${pid}`);
+      if (circleEl) circleEl.textContent = initials(st.name);
+
+      const iconsEl = document.getElementById(`icons-${pid}`);
+      if (iconsEl) iconsEl.textContent = `${st.mic ? '🎤' : '🔇'} ${st.cam ? '📷' : '🚫'}`;
+
+      const avLayer = document.getElementById(`av-${pid}`);
+      const vidEl = document.getElementById(`vid-${pid}`);
+      const noteEl = document.getElementById(`note-${pid}`);
+
+      if (vidEl && isMe) {
+        vidEl.classList.toggle('mirror', facingMode === 'user');
+        vidEl.srcObject = localVideoTrack ? new MediaStream([localVideoTrack]) : null;
+        if (localVideoTrack) vidEl.play().catch(() => {});
+      }
+
+      if (avLayer) {
+        avLayer.classList.toggle('hidden', st.cam);
+      }
+      if (noteEl) {
+        noteEl.textContent = st.mic ? 'Audio Only' : 'Listen / Watch Only';
+      }
+    }
+
+    // =====================================================
+    // Text Chat (Isolated: Meeting Chat vs Direct Chat)
+    // =====================================================
+    function selectDirectChat(pid) {
+      if (inCall) return;
+      directChatPeerId = pid;
+      updateChatUIState();
+      addChatMessage(`Direct chat opened with ${getPeerName(pid)}`, 'system');
+    }
+
+    function updateChatUIState() {
+      if (inCall) {
+        chatHeaderTitle.textContent = 'Meeting Chat';
+        chatScopeBadge.textContent = `Private (${callMembers.size} inside)`;
+        chatInput.disabled = false;
+        chatInput.placeholder = 'Message everyone in this call...';
+        sendMsgBtn.disabled = false;
+      } else if (directChatPeerId && roster.has(directChatPeerId) && roster.get(directChatPeerId).status === 'free') {
+        chatHeaderTitle.textContent = `Chat: ${getPeerName(directChatPeerId)}`;
+        chatScopeBadge.textContent = 'Direct Free Chat';
+        chatInput.disabled = false;
+        chatInput.placeholder = `Message ${getPeerName(directChatPeerId)}...`;
+        sendMsgBtn.disabled = false;
+      } else {
+        chatHeaderTitle.textContent = 'Text Chat';
+        chatScopeBadge.textContent = 'No chat selected';
+        chatInput.disabled = true;
+        chatInput.placeholder = 'Select a Free user or join a call...';
+        sendMsgBtn.disabled = true;
+      }
+    }
+
+    function addChatMessage(text, sender = 'system', senderName = '') {
+      const div = document.createElement('div');
+      div.className = `msg ${sender}`;
+      if (sender === 'system') {
+        div.textContent = text;
+      } else {
+        if (sender === 'peer' && senderName) {
+          const s = document.createElement('div');
+          s.className = 'msg-sender';
+          s.textContent = senderName;
+          div.appendChild(s);
+        }
+        const t = document.createElement('span');
+        t.textContent = text;
+        const tm = document.createElement('span');
+        tm.className = 'msg-time';
+        tm.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        div.appendChild(t);
+        div.appendChild(tm);
+      }
+      chatMessages.appendChild(div);
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    function sendChatMessage() {
+      const text = chatInput.value.trim();
+      if (!text) return;
+
+      if (inCall) {
+        for (const pid of callMembers) {
+          if (pid !== myId) {
+            sendSignal(pid, { type: 'group-chat', groupId: activeGroupId, text });
+          }
+        }
+        addChatMessage(text, 'me');
+        chatInput.value = '';
+      } else if (directChatPeerId) {
+        if (roster.get(directChatPeerId)?.status === 'busy') {
+          showToast('Yeh user abhi call mein Busy hain.');
+          return;
+        }
+        sendSignal(directChatPeerId, { type: 'direct-chat', text });
+        addChatMessage(text, 'me');
+        chatInput.value = '';
+      }
+    }
+
+    // =====================================================
+    // UI Events
+    // =====================================================
+    copyLinkBtn.addEventListener('click', () => {
+      const base = window.location.origin + window.location.pathname;
+      const link = `${base}?lobby=${encodeURIComponent(lobbyCode)}`;
+      navigator.clipboard.writeText(link).then(() => showToast('Lobby Invite Link Copied!'));
+    });
+
+    startGroupBtn.addEventListener('click', () => openStartCallModal(Array.from(selectedForGroup)));
+    callAllFreeBtn.addEventListener('click', () => {
+      const freeIds = Array.from(roster.values()).filter(u => u.id !== myId && u.status === 'free').map(u => u.id);
+      openStartCallModal(freeIds);
+    });
+
+    $('startListenOnlyBtn').addEventListener('click', () => launchOutgoingCall('none'));
+    $('startWithMicBtn').addEventListener('click', () => launchOutgoingCall('mic'));
+    $('startWithCamBtn').addEventListener('click', () => launchOutgoingCall('both'));
+    $('cancelStartCallBtn').addEventListener('click', () => startCallModal.classList.remove('open'));
+
+    $('acceptListenOnlyBtn').addEventListener('click', () => acceptIncomingInvite('none'));
+    $('acceptWithMicBtn').addEventListener('click', () => acceptIncomingInvite('mic'));
+    $('acceptWithCamBtn').addEventListener('click', () => acceptIncomingInvite('both'));
+    $('declineCallBtn').addEventListener('click', declineIncomingInvite);
+
+    micToggleBtn.addEventListener('click', () => { localAudioTrack ? disableMic() : enableMic(); });
+    camToggleBtn.addEventListener('click', () => { localVideoTrack ? disableCam() : enableCam(); });
+    flipCamBtn.addEventListener('click', flipCamera);
+    leaveCallBtn.addEventListener('click', () => leaveCall('Call left — wapas Free Online.'));
+
+    sendMsgBtn.addEventListener('click', sendChatMessage);
+    chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChatMessage(); });
+
+    // Edit Name & Lobby
+    $('editProfileBtn').addEventListener('click', () => {
+      $('nameInput').value = myName;
+      $('lobbyInput').value = lobbyCode;
+      profileModal.classList.add('open');
+    });
+    $('closeProfileBtn').addEventListener('click', () => profileModal.classList.remove('open'));
+    $('saveProfileBtn').addEventListener('click', () => {
+      const newName = $('nameInput').value.trim().slice(0, 24) || myName;
+      const newLobby = sanitizeLobby($('lobbyInput').value);
+      myName = newName;
+      localStorage.setItem('lt_name', myName);
+      profileModal.classList.remove('open');
+
+      if (newLobby !== lobbyCode) {
+        lobbyCode = newLobby;
+        localStorage.setItem('lt_lobby', lobbyCode);
+        const url = new URL(window.location.href);
+        url.searchParams.set('lobby', lobbyCode);
+        window.location.href = url.toString();
+      } else {
+        updateHeaderUI();
+        publishMyPresence();
+        if (inCall) { broadcastMediaState(); updateTileVisuals(myId); }
+        showToast('Name updated!');
+      }
+    });
+
+    // Settings Modal (PeerJS Hub vs Firebase RTDB)
+    let draftMode = presenceMode;
+    function syncSettingsUI() {
+      $('optModeHub').classList.toggle('active', draftMode === 'hub');
+      $('optModeFirebase').classList.toggle('active', draftMode === 'firebase');
+      $('firebaseUrlWrap').style.display = draftMode === 'firebase' ? 'block' : 'none';
+    }
+    $('settingsBtn').addEventListener('click', () => {
+      draftMode = presenceMode;
+      $('firebaseUrlInput').value = firebaseUrl;
+      syncSettingsUI();
+      settingsModal.classList.add('open');
+    });
+    $('optModeHub').addEventListener('click', () => { draftMode = 'hub'; syncSettingsUI(); });
+    $('optModeFirebase').addEventListener('click', () => { draftMode = 'firebase'; syncSettingsUI(); });
+    $('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.remove('open'));
+    $('saveSettingsBtn').addEventListener('click', () => {
+      if (draftMode === 'firebase') {
+        const u = $('firebaseUrlInput').value.trim().replace(/\/+$/, '');
+        if (!u.startsWith('https://')) {
+          showToast('Sahi https:// Firebase RTDB URL daalein.');
+          return;
+        }
+        localStorage.setItem('lt_mode', 'firebase');
+        localStorage.setItem('lt_fb_url', u);
+      } else {
+        localStorage.setItem('lt_mode', 'hub');
+      }
+      window.location.reload();
+    });
+
+    // Clean leave on tab close
+    window.addEventListener('beforeunload', () => {
+      try {
+        if (inCall) {
+          for (const pid of callMembers) {
+            if (pid !== myId) sendSignal(pid, { type: 'call-leave', groupId: activeGroupId });
+          }
+        }
+        if (presenceMode === 'firebase' && firebaseUrl) {
+          fetch(`${firebaseUrl}/lobbies/${encodeURIComponent(lobbyCode)}/users/${encodeURIComponent(myId)}.json`, {
+            method: 'DELETE',
+            keepalive: true
+          }).catch(() => {});
+        } else if (!isHubHost && hubClientConn && hubClientConn.open) {
+          hubClientConn.send({ type: 'bye', id: myId });
+        }
+      } catch (e) {}
+    });
+
+    // Start!
+    updateMediaButtons();
+    initNetworking();
+  </script>
+</body>
+</html>
