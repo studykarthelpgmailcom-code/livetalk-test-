@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LiveTalk P2P v2 — Group Meeting, Free/Busy & One-Sided Calling</title>
+  <title>LiveTalk P2P v3 — Fixed WebRTC Signaling, Group & One-Sided Calling</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
@@ -706,7 +706,7 @@
     <div class="brand">
       <span id="serverDot" class="status-dot"></span>
       <span>LiveTalk P2P</span>
-      <span class="badge-mini">v2 · Group + One-Sided</span>
+      <span class="badge-mini">v3 · Fixed</span>
     </div>
 
     <div class="header-actions">
@@ -736,7 +736,10 @@
           <span class="user-name" id="myNameLabel">You</span>
           <span class="state-badge free" id="myStateBadge">● Free Online</span>
         </div>
-        <span class="user-id-sub" id="myIdLabel">ID: ...</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span class="user-id-sub" id="myIdLabel">ID: ...</span>
+          <button id="copyMyIdBtn" class="btn-sm" style="padding:2px 6px;font-size:10.5px;">Copy ID</button>
+        </div>
       </div>
 
       <div id="userList" class="user-list">
@@ -753,6 +756,13 @@
         <button id="callAllFreeBtn" class="btn-primary" disabled>
           📢 Invite All Free (Max 6)
         </button>
+        <button id="directIdToggleBtn" class="btn-sm" style="margin-top:2px;">
+          🔑 Direct Call by ID (Bypass Lobby)
+        </button>
+        <div id="directIdBox" style="display:none;flex-direction:column;gap:5px;padding-top:4px;border-top:1px dashed var(--border);">
+          <input id="directTargetInput" type="text" placeholder="Friend's ID (e.g. u-ab12cd)" />
+          <button id="directCallStartBtn" class="btn-sm btn-green">📞 Direct Connect &amp; Call</button>
+        </div>
         <span style="font-size:11px;color:var(--muted);text-align:center;">
           Busy users ko bahar se koi call nahi kar sakta.
         </span>
@@ -770,6 +780,10 @@
       </div>
 
       <div id="ringingBanner" class="ringing-banner"></div>
+      <div id="audioUnlockBanner" class="ringing-banner" style="background:rgba(59,130,246,0.18);border-color:rgba(59,130,246,0.45);color:#bfdbfe;">
+        🔊 ब्राउज़र ने ऑडियो रोका है — आवाज सुनने के लिए यहाँ क्लिक करें:
+        <button id="unlockAudioBtn" class="btn-sm btn-primary" style="margin-left:6px;">Enable Audio</button>
+      </div>
 
       <div class="stage-wrap">
         <div id="stagePlaceholder" class="stage-placeholder">
@@ -825,7 +839,7 @@
   </section>
 
   <!-- Hidden container for remote audio elements (guarantees audio even when video is off) -->
-  <div id="audioBin" style="display:none;"></div>
+  <div id="audioBin" style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;"></div>
 
   <!-- MODAL 1: Start Call Mode Picker (One-Sided Control) -->
   <div id="startCallModal" class="modal-backdrop">
@@ -877,7 +891,7 @@
   <div id="settingsModal" class="modal-backdrop">
     <div class="modal">
       <h3>⚙️ Presence &amp; Signaling Mode</h3>
-      <p>Default mode bina kisi account ke turant chalta hai. Strict 4G/5G par zyada reliability ke liye free Firebase URL joda ja sakta hai.</p>
+      <p><strong>Firebase URL बिल्कुल ज़रूरी नहीं है (Optional)।</strong> Default <em>PeerJS Lobby Hub</em> बिना किसी अकाउंट या लिंक के फ्री में चलता है। Firebase सिर्फ तब डालें जब अलग-अलग 4G/5G नेटवर्क पर Lobby बार-बार डिस्कनेक्ट हो।</p>
 
       <div id="optModeHub" class="mode-choice active">
         <strong>1. Free PeerJS Lobby Hub (Default)</strong>
@@ -1258,7 +1272,7 @@
       hubReady = false;
       serverDot.className = 'status-dot';
       hubRoleBadge.textContent = 'Re-electing Hub...';
-      const delay = 300 + Math.floor(Math.random() * 750);
+      const delay = 500 + Math.floor(Math.random() * 900);
       electTimer = setTimeout(() => {
         tryBecomeOrJoinHub();
       }, delay);
@@ -1370,7 +1384,7 @@
         try { hubClientConn.close(); } catch (e) {}
       }
 
-      const conn = peer.connect(hubId, { reliable: true });
+      const conn = peer.connect(hubId, { reliable: true, serialization: 'json' });
       hubClientConn = conn;
       let opened = false;
 
@@ -2163,6 +2177,7 @@
 
       clearTimeout(ringTimeoutHandle);
       ringingBanner.classList.remove('show');
+      $('audioUnlockBanner').classList.remove('show');
       stopTimer();
 
       for (const pid of Array.from(peerConns.keys())) {
@@ -2207,19 +2222,41 @@
           sendSignal(remoteId, {
             type: 'rtc-ice',
             groupId: activeGroupId,
-            candidate: e.candidate.toJSON()
+            candidate: {
+              candidate: e.candidate.candidate,
+              sdpMid: e.candidate.sdpMid,
+              sdpMLineIndex: e.candidate.sdpMLineIndex
+            }
           });
+        }
+      };
+
+      const syncPeerBadge = () => {
+        const st = pc.iceConnectionState;
+        const cst = pc.connectionState || '';
+        const isLive = st === 'connected' || st === 'completed' || cst === 'connected';
+        const badge = document.getElementById(`ice-${remoteId}`);
+        if (badge) {
+          badge.textContent = isLive ? '● Live' : (st === 'failed' || cst === 'failed' ? '⚠️ Blocked (NAT)' : st);
+          badge.style.color = isLive ? '#86efac' : (st === 'failed' || cst === 'failed' ? '#fca5a5' : '#cbd5e1');
         }
       };
 
       pc.oniceconnectionstatechange = () => {
         const st = pc.iceConnectionState;
         logTech(`ICE [${getPeerName(remoteId)}]: ${st}`);
-        const badge = document.getElementById(`ice-${remoteId}`);
-        if (badge) badge.textContent = st === 'connected' || st === 'completed' ? '● Live' : st;
-        if (st === 'failed') {
-          showToast(`${getPeerName(remoteId)} ke saath network block ho raha hai (Wi-Fi try karein).`);
+        syncPeerBadge();
+        if (st === 'failed' || st === 'disconnected') {
+          if (st === 'failed') {
+            showToast(`${getPeerName(remoteId)} ke saath P2P network block hai — dono phone ek Wi-Fi/Hotspot par try karein.`, 4800);
+            logTech('TIP: Mobile 4G/5G (symmetric NAT/CGNAT) often blocks STUN-only P2P. Try same Wi-Fi/Hotspot, or add a TURN server.');
+          }
         }
+      };
+
+      pc.onconnectionstatechange = () => {
+        logTech(`PeerConn [${getPeerName(remoteId)}]: ${pc.connectionState}`);
+        syncPeerBadge();
       };
 
       pc.ontrack = (e) => {
@@ -2254,7 +2291,7 @@
         sendSignal(remoteId, {
           type: 'rtc-offer',
           groupId: activeGroupId,
-          sdp: pc.localDescription
+          sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
         });
         logTech(`Sent sendrecv Offer -> ${getPeerName(remoteId)}`);
       } catch (err) {
@@ -2267,7 +2304,16 @@
       const pc = peerConns.get(remoteId);
       if (!pc) return;
       try {
-        await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        if (!sdp || !sdp.type || !sdp.sdp) {
+          logTech(`ERROR: Invalid SDP Offer received from ${remoteId}: ${JSON.stringify(sdp)}`);
+          showToast('Signaling error: अधूरा SDP मिला (v3 पर दोनों डिवाइस रीलोड करें)।', 4000);
+          return;
+        }
+        if (pc.signalingState === 'have-local-offer') {
+          logTech(`Offer glare detected with ${remoteId}; rolling back local offer.`);
+          await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+        }
+        await pc.setRemoteDescription(new RTCSessionDescription({ type: sdp.type, sdp: sdp.sdp }));
 
         // Force sendrecv on matched transceivers so Answerer can turn Mic/Cam ON anytime mid-call!
         let audioTx = null;
@@ -2292,7 +2338,7 @@
         sendSignal(remoteId, {
           type: 'rtc-answer',
           groupId: activeGroupId,
-          sdp: pc.localDescription
+          sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
         });
         logTech(`Sent sendrecv Answer -> ${getPeerName(remoteId)}`);
         await flushPendingIce(remoteId, pc);
@@ -2305,7 +2351,15 @@
       const pc = peerConns.get(remoteId);
       if (!pc) return;
       try {
-        await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        if (!sdp || !sdp.type || !sdp.sdp) {
+          logTech(`ERROR: Invalid SDP Answer received from ${remoteId}: ${JSON.stringify(sdp)}`);
+          return;
+        }
+        if (pc.signalingState !== 'have-local-offer') {
+          logTech(`Ignoring Answer in signalingState=${pc.signalingState}`);
+          return;
+        }
+        await pc.setRemoteDescription(new RTCSessionDescription({ type: sdp.type, sdp: sdp.sdp }));
         logTech(`Received Answer <- ${getPeerName(remoteId)}`);
         await flushPendingIce(remoteId, pc);
       } catch (err) {
@@ -2321,6 +2375,7 @@
         return;
       }
       try {
+        if (!candidate || !candidate.candidate) return;
         await pc.addIceCandidate(new RTCIceCandidate(candidate));
       } catch (err) {
         logTech(`ICE add err: ${err.message}`);
@@ -2355,6 +2410,16 @@
     // =====================================================
     // Stage Tile Rendering + Speaking Ring Indicator
     // =====================================================
+    function tryPlayAudioElement(el) {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          $('audioUnlockBanner').classList.add('show');
+          logTech('Browser paused autoplay audio — click "Enable Audio" banner.');
+        });
+      }
+    }
+
     function attachRemoteMedia(pid, track) {
       if (track.kind === 'audio') {
         let audEl = document.getElementById(`aud-${pid}`);
@@ -2367,14 +2432,25 @@
         }
         const aStream = new MediaStream([track]);
         audEl.srcObject = aStream;
-        audEl.play().catch(() => {});
+        tryPlayAudioElement(audEl);
         setupRemoteAnalyser(pid, aStream);
+        track.onunmute = () => {
+          tryPlayAudioElement(audEl);
+          logTech(`Remote audio unmuted from ${getPeerName(pid)}`);
+        };
       } else if (track.kind === 'video') {
-        const vidEl = document.getElementById(`vid-${pid}`);
-        if (vidEl) {
-          vidEl.srcObject = new MediaStream([track]);
-          vidEl.play().catch(() => {});
-        }
+        const bindVid = () => {
+          const vidEl = document.getElementById(`vid-${pid}`);
+          if (vidEl) {
+            vidEl.srcObject = new MediaStream([track]);
+            vidEl.play().catch(() => {});
+          }
+        };
+        bindVid();
+        track.onunmute = () => {
+          bindVid();
+          logTech(`Remote video unmuted from ${getPeerName(pid)}`);
+        };
       }
     }
 
@@ -2477,7 +2553,11 @@
             const topBadge = document.createElement('div');
             topBadge.id = `ice-${pid}`;
             topBadge.className = 'tile-top-badge';
-            topBadge.textContent = 'connecting...';
+            const existingPc = peerConns.get(pid);
+            const curSt = existingPc ? existingPc.iceConnectionState : 'connecting...';
+            const curLive = existingPc && (curSt === 'connected' || curSt === 'completed' || existingPc.connectionState === 'connected');
+            topBadge.textContent = curLive ? '● Live' : curSt;
+            topBadge.style.color = curLive ? '#86efac' : '#cbd5e1';
             tile.appendChild(topBadge);
           }
 
@@ -2533,6 +2613,12 @@
         vidEl.classList.toggle('mirror', facingMode === 'user');
         vidEl.srcObject = localVideoTrack ? new MediaStream([localVideoTrack]) : null;
         if (localVideoTrack) vidEl.play().catch(() => {});
+      } else if (vidEl && !isMe && remoteStreams.has(pid)) {
+        const vTrack = remoteStreams.get(pid).getVideoTracks()[0];
+        if (vTrack && (!vidEl.srcObject || vidEl.srcObject.getVideoTracks()[0]?.id !== vTrack.id)) {
+          vidEl.srcObject = new MediaStream([vTrack]);
+          vidEl.play().catch(() => {});
+        }
       }
 
       if (avLayer) {
@@ -2625,6 +2711,9 @@
     // =====================================================
     // UI Events
     // =====================================================
+    $('copyMyIdBtn').addEventListener('click', () => {
+      navigator.clipboard.writeText(myId).then(() => showToast(`ID Copied: ${myId}`));
+    });
     copyLinkBtn.addEventListener('click', () => {
       const base = window.location.origin + window.location.pathname;
       const link = `${base}?lobby=${encodeURIComponent(lobbyCode)}`;
@@ -2733,6 +2822,77 @@
       } catch (e) {}
     });
 
+    // Direct Audio Unlock handler (for mobile browser autoplay policy)
+    $('unlockAudioBtn').addEventListener('click', () => {
+      audioBin.querySelectorAll('audio').forEach(a => a.play().catch(() => {}));
+      $('audioUnlockBanner').classList.remove('show');
+      showToast('Audio enabled!');
+    });
+
+    // Direct 1-to-1 Call by ID (bypasses Lobby Hub directly over PeerJS, like v1!)
+    const directConns = new Map();
+    $('directIdToggleBtn').addEventListener('click', () => {
+      const box = $('directIdBox');
+      box.style.display = box.style.display === 'none' ? 'flex' : 'none';
+    });
+
+    function setupDirectPeerConn(conn) {
+      conn.on('open', () => {
+        directConns.set(conn.peer, conn);
+        logTech(`Direct P2P signal link open with ${conn.peer} (Lobby bypassed!)`);
+      });
+      conn.on('data', (msg) => {
+        if (msg && msg.type === 'direct-sig' && msg.payload) {
+          handleIncomingSignal(msg.payload);
+        }
+      });
+      conn.on('close', () => directConns.delete(conn.peer));
+    }
+
+    // Attach direct incoming listener once peer is ready
+    const origSendSignal = sendSignal;
+    sendSignal = function(toId, payload) {
+      const dc = directConns.get(toId);
+      if (dc && dc.open) {
+        const packet = { ...payload, from: myId, fromName: myName, ts: Date.now() };
+        dc.send({ type: 'direct-sig', payload: packet });
+        return;
+      }
+      origSendSignal(toId, payload);
+    };
+
+    const waitPeerCheck = setInterval(() => {
+      if (peer && !peer.destroyed) {
+        clearInterval(waitPeerCheck);
+        peer.on('connection', (conn) => {
+          if (conn.metadata && conn.metadata.kind === 'direct-p2p') {
+            setupDirectPeerConn(conn);
+          }
+        });
+      }
+    }, 500);
+
+    $('directCallStartBtn').addEventListener('click', () => {
+      const tid = $('directTargetInput').value.trim();
+      if (!tid) { showToast('Friend ki ID daalein (jaise u-ab12cd).'); return; }
+      if (tid === myId) { showToast('Apni hi ID par call nahi kar sakte.'); return; }
+      if (!peer || peer.destroyed) { showToast('PeerJS abhi connect nahi hua.'); return; }
+      if (inCall) { showToast('Aap pehle se ek call mein hain.'); return; }
+
+      logTech(`Opening direct 1-to-1 bypass link to ${tid}...`);
+      const conn = peer.connect(tid, { reliable: true, serialization: 'json', metadata: { kind: 'direct-p2p' } });
+      setupDirectPeerConn(conn);
+      conn.on('open', () => {
+        roster.set(tid, { id: tid, name: tid, status: 'free', groupId: '', lastSeen: Date.now() });
+        openStartCallModal([tid]);
+      });
+      conn.on('error', (err) => {
+        logTech(`Direct bypass error: ${err}`);
+        showToast('Direct connect nahi hua — check karein Friend online hai aur ID sahi hai.');
+      });
+    });
+
+    // Ensure peer connection badge stops saying connecting when remote leaves or reconnects
     // Start!
     updateMediaButtons();
     initNetworking();
